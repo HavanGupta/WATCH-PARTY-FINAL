@@ -1,246 +1,128 @@
-import { createClient } from "@supabase/supabase-js";
-
-// Free movie bot: recommendations use the room's catalogue; no AI API key needed.
-
-type CatalogItem = {
+type Pick = {
   title: string;
-  category: string;
   year: string;
-  description: string;
+  why: string;
 };
 
-type Pick = { title: string; year: string; why: string; youtubeId?: string };
+const MOVIES: Record<string, Pick[]> = {
+  thriller: [
+    { title: "Shutter Island", year: "2010", why: "A gripping psychological mystery with shocking twists." },
+    { title: "Gone Girl", year: "2014", why: "A suspenseful story full of secrets and deception." },
+    { title: "Se7en", year: "1995", why: "A dark crime thriller involving a disturbing investigation." },
+    { title: "Prisoners", year: "2013", why: "An intense mystery about a desperate search for missing children." },
+    { title: "The Girl with the Dragon Tattoo", year: "2011", why: "A mysterious investigation filled with unexpected revelations." }
+  ],
+  horror: [
+    { title: "The Conjuring", year: "2013", why: "A terrifying supernatural story based on paranormal investigations." },
+    { title: "Hereditary", year: "2018", why: "A disturbing horror film with a deeply unsettling atmosphere." },
+    { title: "A Quiet Place", year: "2018", why: "A family must survive in a world where sound attracts monsters." },
+    { title: "The Exorcist", year: "1973", why: "A classic supernatural horror film." },
+    { title: "Insidious", year: "2010", why: "A family encounters terrifying supernatural events." }
+  ],
+  comedy: [
+    { title: "The Hangover", year: "2009", why: "A hilarious adventure after an unforgettable night." },
+    { title: "21 Jump Street", year: "2012", why: "Two unlikely cops go undercover in a school." },
+    { title: "Superbad", year: "2007", why: "A funny coming-of-age story about friendship." },
+    { title: "Home Alone", year: "1990", why: "A young boy defends his house using clever traps." },
+    { title: "Free Guy", year: "2021", why: "A hilarious adventure inside a video game world." }
+  ],
+  romance: [
+    { title: "The Notebook", year: "2004", why: "An emotional love story that spans many years." },
+    { title: "La La Land", year: "2016", why: "A beautiful musical romance about love and ambition." },
+    { title: "About Time", year: "2013", why: "A heartwarming romance involving time travel." },
+    { title: "10 Things I Hate About You", year: "1999", why: "A fun romantic comedy set in high school." },
+    { title: "Me Before You", year: "2016", why: "An emotional story about an unexpected connection." }
+  ],
+  "sci-fi": [
+    { title: "Interstellar", year: "2014", why: "An extraordinary journey through space and time." },
+    { title: "Inception", year: "2010", why: "A mind-bending thriller involving dreams within dreams." },
+    { title: "The Matrix", year: "1999", why: "A hacker discovers the shocking truth about reality." },
+    { title: "Arrival", year: "2016", why: "A linguist tries to communicate with mysterious visitors." },
+    { title: "The Martian", year: "2015", why: "An astronaut struggles to survive alone on Mars." }
+  ],
+  action: [
+    { title: "Mad Max: Fury Road", year: "2015", why: "An explosive action adventure across a dangerous wasteland." },
+    { title: "John Wick", year: "2014", why: "A retired assassin returns to the criminal underworld." },
+    { title: "The Dark Knight", year: "2008", why: "Batman faces one of his greatest enemies." },
+    { title: "Mission: Impossible - Fallout", year: "2018", why: "High-stakes espionage and spectacular action." },
+    { title: "Top Gun: Maverick", year: "2022", why: "An exciting aviation adventure with incredible flying sequences." }
+  ],
+  drama: [
+    { title: "The Shawshank Redemption", year: "1994", why: "A powerful story of hope and friendship." },
+    { title: "Forrest Gump", year: "1994", why: "An inspiring journey through extraordinary life events." },
+    { title: "The Pursuit of Happyness", year: "2006", why: "A moving story about determination and never giving up." },
+    { title: "Whiplash", year: "2014", why: "An intense drama about ambition and musical perfection." },
+    { title: "Good Will Hunting", year: "1997", why: "A gifted young man discovers his potential." }
+  ],
+  animation: [
+    { title: "Spider-Man: Into the Spider-Verse", year: "2018", why: "A visually stunning superhero adventure." },
+    { title: "Coco", year: "2017", why: "A heartwarming journey through family and music." },
+    { title: "Inside Out", year: "2015", why: "An imaginative adventure inside a young girl's mind." },
+    { title: "Your Name", year: "2016", why: "A beautiful animated story about two connected lives." },
+    { title: "The Incredibles", year: "2004", why: "A superhero family tries to live an ordinary life." }
+  ]
+};
 
-const COOLDOWN_MS = 8000; // one question per room every 8 seconds
-const lastCallByRoom = new Map<string, number>();
+const GREETING = /^(hi+|hello+|hey+|yo|sup|hola|namaste|thanks?|thank you|thx|ok(ay)?|cool|nice|great|awesome|bye|good (morning|night|evening|afternoon)|how are you|who are you|what can you do|lol|haha+)\\b/i;
 
-function clip(value: unknown, max: number): string {
-  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
-}
-
-const GREETING =
-  /^(hi+|hello+|hey+|yo|sup|hola|namaste|thanks?|thank you|thx|ok(ay)?|cool|nice|great|awesome|bye|good (morning|night|evening|afternoon)|how are you|who are you|what can you do|lol|haha+)\b/i;
-const MOVIE_WORDS =
-  /movie|film|watch|show|series|recommend|suggest|genre|funny|comedy|horror|scary|thriller|sci-?fi|action|romanc|drama|animat|documentar|mood|tonight|cozy|pick/i;
-
-// Greetings, thanks and other small talk (no movie request in it)
-function isSmallTalk(question: string): boolean {
-  const q = question.trim();
-  if (q.length > 60) return false;
-  return GREETING.test(q) && !MOVIE_WORDS.test(q);
-}
-
-function smallTalkReply(question: string): string {
+function getGenre(question: string): string {
   const q = question.toLowerCase();
-  if (/thank|thx/.test(q)) return "You are welcome!";
-  if (/bye|good night/.test(q)) return "Bye! Enjoy the rest of your night.";
-  if (/how are you/.test(q)) return "I am doing great, thanks for asking! How about you?";
-  if (/who are you|what can you do/.test(q))
-    return "I am the Movie Bot. I can chat with you, and I can pick movies whenever you want some.";
-  return "Hi there! Nice to chat with you.";
-}
-
-// Detect explicit genre requests and filter BEFORE recommending.
-function requestedGenres(question: string): string[] {
-  const q = question.toLowerCase();
-  const genres: string[] = [];
-
-  if (/romanc|romantic|love stor|date night/.test(q)) genres.push("romance");
-  if (/comedy|comedies|funny|hilarious|feel.?good/.test(q)) genres.push("comedy");
-  if (/sci.?fi|science fiction|space movie|mind.?bending/.test(q)) genres.push("sci-fi");
-  if (/horror|scary|terrifying|supernatural/.test(q)) genres.push("horror");
-  if (/thriller|suspense|mystery|crime/.test(q)) genres.push("thriller");
-  if (/action|adventure|superhero/.test(q)) genres.push("action");
-  if (/drama|emotional|tearjerker|sad movie/.test(q)) genres.push("drama");
-  if (/animation|animated|cartoon/.test(q)) genres.push("animation");
-
-  return [...new Set(genres)];
-}
-
-function matchesGenres(movie: CatalogItem, genres: string[]): boolean {
-  if (genres.length === 0) return true;
-
-  const text = `${movie.category} ${movie.title} ${movie.description}`.toLowerCase();
-  const aliases: Record<string, RegExp> = {
-    romance: /romance|romantic|love story|date night/,
-    comedy: /comedy|comedies|funny|hilarious|humou?r|satire/,
-    "sci-fi": /sci.?fi|science fiction|space|alien|futuristic|time travel/,
-    horror: /horror|scary|terror|supernatural|haunted|monster/,
-    thriller: /thriller|suspense|mystery|crime|detective/,
-    action: /action|adventure|superhero|fight|spy/,
-    drama: /drama|emotional|family conflict|tearjerker/,
-    animation: /animation|animated|cartoon/,
-  };
-
-  // Every requested genre must match.
-  return genres.every((genre) => aliases[genre].test(text));
-}
-
-function fallbackPicks(question: string, catalog: CatalogItem[], taken: string[]): Pick[] {
-  const genres = requestedGenres(question);
-  const words = question.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
-
-  const eligible = catalog
-    .filter((m) => !taken.includes(m.title.toLowerCase()))
-    .filter((m) => matchesGenres(m, genres));
-
-  // Never fill the results with unrelated movies when nothing matches.
-  if (eligible.length === 0) return [];
-
-  const scored = eligible
-    .map((m) => {
-      const text = `${m.title} ${m.category} ${m.description}`.toLowerCase();
-      const score = words.reduce((sum, w) => sum + (text.includes(w) ? 1 : 0), 0);
-      return { m, score };
-    })
-    .sort((a, b) => b.score - a.score);
-
-  return scored.slice(0, 3).map(({ m }) => ({
-    title: m.title,
-    year: m.year,
-    why: m.description,
-  }));
+  if (/thriller|suspense|mystery|crime/.test(q)) return "thriller";
+  if (/horror|scary|terrifying|supernatural/.test(q)) return "horror";
+  if (/comedy|funny|hilarious|feel.?good/.test(q)) return "comedy";
+  if (/romanc|love stor|date night/.test(q)) return "romance";
+  if (/sci.?fi|science fiction|space movie|mind.?bending/.test(q)) return "sci-fi";
+  if (/action|adventure|superhero/.test(q)) return "action";
+  if (/drama|emotional|tearjerker/.test(q)) return "drama";
+  if (/animation|animated|cartoon/.test(q)) return "animation";
+  return "general";
 }
 
 export async function POST(request: Request) {
-  let body: Record<string, unknown>;
-
   try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return Response.json({ error: "Bad request." }, { status: 400 });
-  }
+    const body = await request.json();
+    const question = String(body.question || "").trim().slice(0, 300);
 
-  const question = clip(body.question, 300);
-  const roomCode = clip(body.roomCode, 6).toUpperCase();
-
-  if (!question) {
-    return Response.json({ error: "Type a question first." }, { status: 400 });
-  }
-
-  if (!/^[A-Z0-9]{6}$/.test(roomCode)) {
-    return Response.json({ error: "Join a room first." }, { status: 400 });
-  }
-
-  // Keep the existing per-room cooldown.
-  const now = Date.now();
-  const last = lastCallByRoom.get(roomCode) ?? 0;
-
-  if (now - last < COOLDOWN_MS) {
-    const wait = Math.ceil((COOLDOWN_MS - (now - last)) / 1000);
-    return Response.json(
-      { error: `The bot is catching its breath. Try again in ${wait}s.` },
-      { status: 429 }
-    );
-  }
-
-  lastCallByRoom.set(roomCode, now);
-  if (lastCallByRoom.size > 500) lastCallByRoom.clear();
-
-  const catalog: CatalogItem[] = (Array.isArray(body.catalog) ? body.catalog : [])
-    .slice(0, 30)
-    .map((c) => {
-      const item = c as Record<string, unknown>;
-      return {
-        title: clip(item.title, 80),
-        category: clip(item.category, 30),
-        year: clip(item.year, 8),
-        description: clip(item.description, 120),
-      };
-    })
-    .filter((item) => item.title);
-
-  const playlist: string[] = (Array.isArray(body.playlist) ? body.playlist : [])
-    .slice(0, 30)
-    .map((item) => clip(item, 80))
-    .filter(Boolean);
-
-  const taken = playlist.map((title) => title.toLowerCase());
-
-  if (isSmallTalk(question)) {
-    return Response.json({
-      intro: smallTalkReply(question),
-      picks: [],
-      source: "free",
-    });
-  }
-
-  const genres = requestedGenres(question);
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-  let sharedPicks: Pick[] = [];
-
-  if (supabaseUrl && supabaseKey) {
-    const db = createClient(supabaseUrl, supabaseKey);
-    const { data: rows, error } = await db
-      .from("playlist_items")
-      .select("youtube_id, title, room_code, created_at")
-      .order("created_at", { ascending: false })
-      .limit(500);
-
-    if (!error && rows) {
-      const words = question.toLowerCase().match(/[a-z0-9]{2,}/g) ?? [];
-      const unique = new Map<string, (typeof rows)[number]>();
-
-      for (const row of rows) {
-        if (row.youtube_id && row.title && !unique.has(row.youtube_id)) {
-          unique.set(row.youtube_id, row);
-        }
-      }
-
-      sharedPicks = [...unique.values()]
-        .map((row) => {
-          const title = String(row.title);
-          const score = words.reduce(
-            (total, word) => total + (title.toLowerCase().includes(word) ? 1 : 0),
-            0
-          );
-          return { row, title, score };
-        })
-        .filter((item) => item.score > 0)
-        .sort((x, y) => {
-          const xr = String(x.row.room_code).toUpperCase() === roomCode ? 1 : 0;
-          const yr = String(y.row.room_code).toUpperCase() === roomCode ? 1 : 0;
-          return yr - xr || y.score - x.score;
-        })
-        .slice(0, 3)
-        .map(({ row, title }) => ({
-          title,
-          year: "",
-          why: String(row.room_code).toUpperCase() === roomCode
-            ? "Added in this room"
-            : "Added by the Watch Party community",
-          youtubeId: String(row.youtube_id),
-        }));
+    if (!question) {
+      return Response.json({ error: "Type a question first." }, { status: 400 });
     }
-  }
 
-  const picks = sharedPicks.length
-    ? sharedPicks
-    : fallbackPicks(question, catalog, taken);
+    const roomCode = String(body.roomCode || "").trim().toUpperCase();
+    if (!/^[A-Z0-9]{6}$/.test(roomCode)) {
+      return Response.json({ error: "Join a room first." }, { status: 400 });
+    }
 
-  if (picks.length === 0) {
-    const searchTerm = genres.length > 0
-      ? genres.join(" ") + " movies"
-      : question + " movies";
+    if (GREETING.test(question) && question.length <= 60) {
+      const q = question.toLowerCase();
+      let intro = "Hey! I'm MovieBot. Tell me what genre or mood you're in, and I'll recommend five movies.";
+      if (/thank|thx/.test(q)) intro = "You're welcome! Happy watching!";
+      if (/bye|good night/.test(q)) intro = "Goodbye! Enjoy your Watch Party!";
+      if (/how are you/.test(q)) intro = "I'm doing great! Ready to find your next movie.";
+      if (/who are you|what can you do/.test(q)) intro = "I'm MovieBot! I recommend movies based on genres and moods.";
+      return Response.json({ intro, picks: [], source: "free" });
+    }
 
-    const youtubeUrl =
-      "https://www.youtube.com/results?search_query=" +
-      encodeURIComponent(searchTerm);
+    const genre = getGenre(question);
+    let picks: Pick[];
+
+    if (genre !== "general") {
+      picks = MOVIES[genre];
+    } else {
+      picks = [
+        { title: "The Dark Knight", year: "2008", why: "A gripping superhero crime story." },
+        { title: "Interstellar", year: "2014", why: "An unforgettable science-fiction adventure." },
+        { title: "The Shawshank Redemption", year: "1994", why: "A powerful story of hope and friendship." },
+        { title: "The Hangover", year: "2009", why: "A hilarious comedy adventure." },
+        { title: "Inception", year: "2010", why: "A mind-bending story full of twists." }
+      ];
+    }
 
     return Response.json({
-      intro:
-        "I couldn't find a suitable match in this room's movie list. " +
-        "Try searching YouTube here: " + youtubeUrl,
-      picks: [],
-      source: "free",
+      intro: "Here are five recommendations for you! To watch one, search for its title on YouTube, copy the video link, and paste it into the Add YouTube Video box in your room.",
+      picks,
+      source: "free"
     });
+  } catch {
+    return Response.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
-
-  return Response.json({
-    intro: "Here are the closest matches from your room's movie list!",
-    picks,
-    source: "free",
-  });
 }
-
