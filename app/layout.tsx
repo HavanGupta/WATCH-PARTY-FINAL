@@ -17,7 +17,11 @@ export const metadata: Metadata = {
   description: "Same screen. Same moment. Different couches.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
   return (
     <html
       lang="en"

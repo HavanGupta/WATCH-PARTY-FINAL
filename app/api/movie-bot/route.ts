@@ -1,3 +1,5 @@
+import { createClient } from "@supabase/supabase-js";
+
 // Free movie bot: recommendations use the room's catalogue; no AI API key needed.
 
 type CatalogItem = {
@@ -7,7 +9,7 @@ type CatalogItem = {
   description: string;
 };
 
-type Pick = { title: string; year: string; why: string };
+type Pick = { title: string; year: string; why: string; youtubeId?: string };
 
 const COOLDOWN_MS = 8000; // one question per room every 8 seconds
 const lastCallByRoom = new Map<string, number>();
@@ -164,7 +166,58 @@ export async function POST(request: Request) {
   }
 
   const genres = requestedGenres(question);
-  const picks = fallbackPicks(question, catalog, taken);
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  let sharedPicks: Pick[] = [];
+
+  if (supabaseUrl && supabaseKey) {
+    const db = createClient(supabaseUrl, supabaseKey);
+    const { data: rows, error } = await db
+      .from("playlist_items")
+      .select("youtube_id, title, room_code, created_at")
+      .order("created_at", { ascending: false })
+      .limit(500);
+
+    if (!error && rows) {
+      const words = question.toLowerCase().match(/[a-z0-9]{2,}/g) ?? [];
+      const unique = new Map<string, (typeof rows)[number]>();
+
+      for (const row of rows) {
+        if (row.youtube_id && row.title && !unique.has(row.youtube_id)) {
+          unique.set(row.youtube_id, row);
+        }
+      }
+
+      sharedPicks = [...unique.values()]
+        .map((row) => {
+          const title = String(row.title);
+          const score = words.reduce(
+            (total, word) => total + (title.toLowerCase().includes(word) ? 1 : 0),
+            0
+          );
+          return { row, title, score };
+        })
+        .filter((item) => item.score > 0)
+        .sort((x, y) => {
+          const xr = String(x.row.room_code).toUpperCase() === roomCode ? 1 : 0;
+          const yr = String(y.row.room_code).toUpperCase() === roomCode ? 1 : 0;
+          return yr - xr || y.score - x.score;
+        })
+        .slice(0, 3)
+        .map(({ row, title }) => ({
+          title,
+          year: "",
+          why: String(row.room_code).toUpperCase() === roomCode
+            ? "Added in this room"
+            : "Added by the Watch Party community",
+          youtubeId: String(row.youtube_id),
+        }));
+    }
+  }
+
+  const picks = sharedPicks.length
+    ? sharedPicks
+    : fallbackPicks(question, catalog, taken);
 
   if (picks.length === 0) {
     const searchTerm = genres.length > 0

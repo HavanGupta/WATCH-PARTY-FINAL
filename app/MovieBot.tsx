@@ -11,7 +11,7 @@ type CatalogVideo = {
   youtubeId: string;
 };
 
-type Pick = { title: string; year: string; why: string };
+type Pick = { title: string; year: string; why: string; youtubeId?: string };
 
 type Entry =
   | { kind: "me"; id: number; text: string }
@@ -255,6 +255,7 @@ export default function MovieBot({
                   )}
                   {entry.picks.map((pick) => {
                     const match = findInCatalog(pick.title);
+                  const youtubeId = pick.youtubeId ?? match?.youtubeId;
                     return (
                       <div
                         key={`${entry.id}-${pick.title}`}
@@ -272,16 +273,16 @@ export default function MovieBot({
                           <p className="mt-1 text-xs text-zinc-400">{pick.why}</p>
                         )}
                         <div className="mt-2 flex flex-wrap gap-2">
-                          {match ? (
+                          {youtubeId ? (
                             <>
                               <button
-                                onClick={() => onPlay(match.youtubeId)}
+                                onClick={() => onPlay(youtubeId)}
                                 className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold hover:bg-red-500"
                               >
                                 Play for everyone
                               </button>
                               <button
-                                onClick={() => onAddToPlaylist(match.youtubeId)}
+                                onClick={() => onAddToPlaylist(youtubeId)}
                                 className="rounded-lg border border-white/15 px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-white/10"
                               >
                                 + Playlist
