@@ -92,7 +92,7 @@ export async function POST(request: Request) {
       return Response.json({ error: "Join a room first." }, { status: 400 });
     }
 
-    if (GREETING.test(question) && question.length <= 60) {
+    if (/^(hi+|hello+|hey+|yo|sup|hola|namaste|thanks?|thank you|thx|ok(ay)?|cool|nice|great|awesome|bye|good (morning|night|evening|afternoon)|how are you|who are you|what can you do|lol|haha+)\s*[!.?]*$/i.test(question)) {
       const q = question.toLowerCase();
       let intro = "Hey! I'm MovieBot. Tell me what genre or mood you're in, and I'll recommend five movies.";
       if (/thank|thx/.test(q)) intro = "You're welcome! Happy watching!";
